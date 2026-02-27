@@ -49,16 +49,10 @@ export class ReleaseTimelineTool extends BaseTool<ReleaseTimelineParams> {
     );
   }
 
-  protected async executeInternal(params: ReleaseTimelineParams = {}): Promise<unknown> {
+  protected async executeInternal(_params: ReleaseTimelineParams = {}): Promise<unknown> {
     this.logger.info('Getting release timeline');
 
-    const queryParams: Record<string, any> = {};
-    if (params.release_group_id) queryParams.release_group_id = params.release_group_id;
-    if (params.date_from) queryParams.date_from = params.date_from;
-    if (params.date_to) queryParams.date_to = params.date_to;
-    if (params.include_features !== undefined) queryParams.include_features = params.include_features;
-
-    queryParams.type = 'releaseGroup';
+    const queryParams: Record<string, any> = { 'type[]': 'releaseGroup' };
     const response = await this.apiClient.makeRequest({
       method: 'GET',
       endpoint: '/entities',

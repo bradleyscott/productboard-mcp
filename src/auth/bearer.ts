@@ -20,11 +20,11 @@ export class BearerTokenAuth {
     }
     
     try {
-      const url = "https://api.productboard.com/v2/entities?type=feature";
+      const url = "https://api.productboard.com/v2/entities?type[]=feature";
       this.logger.debug('Bearer token validation URL', { url });
       this.logger.debug('Headers', this.getHeaders(token));
-      
-      // Use /features endpoint for token validation (without parameters)
+
+      // Use /entities endpoint for token validation
       const response = await axios.get(url, {
         headers: this.getHeaders(token),
         timeout: 5000,

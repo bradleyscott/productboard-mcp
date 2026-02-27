@@ -88,24 +88,55 @@ export class ListFeaturesTool extends BaseTool<ListFeaturesParams> {
   }
 
   protected async executeInternal(params: ListFeaturesParams): Promise<unknown> {
-    // Build query parameters for v2 /entities endpoint
-    const queryParams: Record<string, any> = { type: 'feature' };
-
-    // Add supported parameters only
-    if (params.status) queryParams.status = params.status;
-    if (params.product_id) queryParams.product_id = params.product_id;
-    if (params.component_id) queryParams.component_id = params.component_id;
-    if (params.owner_email) queryParams.owner_email = params.owner_email;
-    if (params.search) queryParams.search = params.search;
-    if (params.tags && params.tags.length > 0) {
-      queryParams.tags = params.tags.join(',');
-    }
+    // v2 /entities only supports type[] as a query filter; all other
+    // filtering (search, tags, status, owner) is applied client-side.
+    const queryParams: Record<string, any> = { 'type[]': 'feature' };
 
     const response = await this.apiClient.get('/entities', queryParams);
 
-    const features = extractResponseData(response);
-    
-    // Apply client-side pagination if requested
+    let features = extractResponseData(response);
+
+    // Client-side filtering
+    if (params.search) {
+      const q = params.search.toLowerCase();
+      features = features.filter((f: any) => {
+        const fields = f.fields || f;
+        const name = (fields.name || '').toLowerCase();
+        const desc = (fields.description || '').toLowerCase();
+        return name.includes(q) || desc.includes(q);
+      });
+    }
+    if (params.status) {
+      features = features.filter((f: any) => {
+        const fields = f.fields || f;
+        const statusName = fields.status?.name?.toLowerCase();
+        return statusName === params.status!.toLowerCase();
+      });
+    }
+    if (params.owner_email) {
+      features = features.filter((f: any) => {
+        const fields = f.fields || f;
+        return fields.owner?.email === params.owner_email;
+      });
+    }
+    if (params.tags && params.tags.length > 0) {
+      const wantedTags = params.tags.map(t => t.toLowerCase());
+      features = features.filter((f: any) => {
+        const fields = f.fields || f;
+        const entityTags: string[] = (fields.tags || []).map((t: any) =>
+          (typeof t === 'string' ? t : t.name || '').toLowerCase()
+        );
+        return wantedTags.every(wt => entityTags.includes(wt));
+      });
+    }
+    if (params.product_id) {
+      features = features.filter((f: any) => {
+        const fields = f.fields || f;
+        return fields.product?.id === params.product_id;
+      });
+    }
+
+    // Apply client-side pagination
     const requestedLimit = params.limit || 20;
     const requestedOffset = params.offset || 0;
     const paginatedFeatures = features.slice(requestedOffset, requestedOffset + requestedLimit);
@@ -123,15 +154,18 @@ export class ListFeaturesTool extends BaseTool<ListFeaturesParams> {
     };
     
     // Format response for MCP protocol
-    const formattedFeatures = paginatedFeatures.map((feature: any) => ({
-      id: feature.id,
-      name: feature.name || 'Untitled Feature',
-      description: feature.description ? stripHtml(feature.description) : '',
-      status: feature.status?.name || 'Unknown',
-      owner: feature.owner?.email || 'Unassigned',
-      createdAt: feature.createdAt,
-      updatedAt: feature.updatedAt,
-    }));
+    const formattedFeatures = paginatedFeatures.map((feature: any) => {
+      const f = feature.fields || feature;
+      return {
+        id: feature.id,
+        name: f.name || 'Untitled Feature',
+        description: f.description ? stripHtml(f.description) : '',
+        status: f.status?.name || 'Unknown',
+        owner: f.owner?.email || 'Unassigned',
+        createdAt: f.createdAt || feature.createdAt,
+        updatedAt: f.updatedAt || feature.updatedAt,
+      };
+    });
     
     // Create a text summary of the features
     const summary = formattedFeatures.length > 0

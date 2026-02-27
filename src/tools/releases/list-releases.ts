@@ -67,12 +67,7 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
   protected async executeInternal(params: ListReleasesParams = {}): Promise<unknown> {
     this.logger.info('Listing releases');
 
-    // Only pass filters supported by the API - not limit/offset
-    const queryParams: Record<string, any> = { type: 'release' };
-    if (params.release_group_id) queryParams.release_group_id = params.release_group_id;
-    if (params.status) queryParams.status = params.status;
-    if (params.date_from) queryParams.date_from = params.date_from;
-    if (params.date_to) queryParams.date_to = params.date_to;
+    const queryParams: Record<string, any> = { 'type[]': 'release' };
 
     const response = await this.apiClient.makeRequest({
       method: 'GET',
@@ -80,19 +75,29 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
       params: queryParams,
     });
 
-    const allReleases: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allReleases: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+
+    // Client-side filtering
+    if (params.status) {
+      allReleases = allReleases.filter((r: any) => {
+        const f = r.fields || r;
+        const statusName = f.state?.name || f.status?.name || f.status;
+        return typeof statusName === 'string' && statusName.toLowerCase() === params.status!.toLowerCase();
+      });
+    }
     const limit = params.limit || 20;
     const offset = params.offset || 0;
     const releases = allReleases.slice(offset, offset + limit);
 
     const stripHtml = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
-    const formatted = releases.map((r: any, i: number) =>
-      `${offset + i + 1}. ${r.name || 'Untitled Release'}\n` +
-      `   Status: ${r.state?.name || r.status?.name || r.status || 'Unknown'}\n` +
-      (r.release_date ? `   Date: ${r.release_date}\n` : '') +
-      (r.description ? `   Description: ${stripHtml(r.description).substring(0, 150)}\n` : '')
-    );
+    const formatted = releases.map((r: any, i: number) => {
+      const f = r.fields || r;
+      return `${offset + i + 1}. ${f.name || 'Untitled Release'}\n` +
+        `   Status: ${f.state?.name || f.status?.name || f.status || 'Unknown'}\n` +
+        (f.release_date ? `   Date: ${f.release_date}\n` : '') +
+        (f.description ? `   Description: ${stripHtml(f.description).substring(0, 150)}\n` : '');
+    });
 
     const summary = releases.length > 0
       ? `Found ${allReleases.length} releases, showing ${releases.length}:\n\n` + formatted.join('\n')

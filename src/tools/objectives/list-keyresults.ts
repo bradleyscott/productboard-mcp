@@ -55,10 +55,7 @@ export class ListKeyResultsTool extends BaseTool<ListKeyResultsParams> {
   protected async executeInternal(params: ListKeyResultsParams = {}): Promise<unknown> {
     this.logger.info('Listing key results');
 
-    // Only pass filters supported by the API - not limit/offset
-    const queryParams: Record<string, any> = { type: 'keyResult' };
-    if (params.objective_id) queryParams.objective_id = params.objective_id;
-    if (params.metric_type) queryParams.metric_type = params.metric_type;
+    const queryParams: Record<string, any> = { 'type[]': 'keyResult' };
 
     const response = await this.apiClient.makeRequest({
       method: 'GET',
@@ -66,18 +63,27 @@ export class ListKeyResultsTool extends BaseTool<ListKeyResultsParams> {
       params: queryParams,
     });
 
-    const allKeyResults: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allKeyResults: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+
+    // Client-side filtering
+    if (params.objective_id) {
+      allKeyResults = allKeyResults.filter((kr: any) => {
+        const f = kr.fields || kr;
+        return f.objective?.id === params.objective_id || f.objective_id === params.objective_id;
+      });
+    }
     const limit = params.limit || 20;
     const offset = params.offset || 0;
     const keyResults = allKeyResults.slice(offset, offset + limit);
 
-    const formatted = keyResults.map((kr: any, i: number) =>
-      `${offset + i + 1}. ${kr.name || 'Untitled Key Result'}\n` +
-      `   Type: ${kr.metric_type || kr.type || 'Unknown'}\n` +
-      (kr.current_value !== undefined ? `   Current: ${kr.current_value}\n` : '') +
-      (kr.target_value !== undefined ? `   Target: ${kr.target_value}\n` : '') +
-      (kr.objective_id ? `   Objective: ${kr.objective_id}\n` : '')
-    );
+    const formatted = keyResults.map((kr: any, i: number) => {
+      const f = kr.fields || kr;
+      return `${offset + i + 1}. ${f.name || 'Untitled Key Result'}\n` +
+        `   Type: ${f.metric_type || kr.type || 'Unknown'}\n` +
+        (f.current_value !== undefined ? `   Current: ${f.current_value}\n` : '') +
+        (f.target_value !== undefined ? `   Target: ${f.target_value}\n` : '') +
+        (f.objective_id ? `   Objective: ${f.objective_id}\n` : '');
+    });
 
     const summary = keyResults.length > 0
       ? `Found ${allKeyResults.length} key results, showing ${keyResults.length}:\n\n` + formatted.join('\n')

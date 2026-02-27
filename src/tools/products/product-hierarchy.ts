@@ -47,18 +47,26 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
   protected async executeInternal(params: ProductHierarchyParams): Promise<unknown> {
     this.logger.info('Getting product hierarchy');
 
-    const queryParams: Record<string, any> = { type: 'product' };
-    if (params.product_id) queryParams.parent_id = params.product_id;
+    const queryParams: Record<string, any> = { 'type[]': 'product' };
 
     const response = await this.apiClient.get('/entities', queryParams);
 
-    const products: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let products: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+
+    // Client-side filtering by parent
+    if (params.product_id) {
+      products = products.filter((p: any) => {
+        const f = p.fields || p;
+        return f.parent?.id === params.product_id;
+      });
+    }
 
     const formatTree = (items: any[], indent = 0): string =>
-      items.map(p =>
-        `${'  '.repeat(indent)}• ${p.name || 'Untitled'} (ID: ${p.id})\n` +
-        (p.children?.length ? formatTree(p.children, indent + 1) : '')
-      ).join('');
+      items.map(p => {
+        const f = p.fields || p;
+        return `${'  '.repeat(indent)}• ${f.name || 'Untitled'} (ID: ${p.id})\n` +
+          (p.children?.length ? formatTree(p.children, indent + 1) : '');
+      }).join('');
 
     const summary = products.length > 0
       ? `Product hierarchy (${products.length} products):\n\n` + formatTree(products)

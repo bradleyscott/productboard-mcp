@@ -45,8 +45,7 @@ export class ListProductsTool extends BaseTool<ListProductsParams> {
   protected async executeInternal(params: ListProductsParams): Promise<unknown> {
     this.logger.info('Listing products');
 
-    const queryParams: Record<string, any> = { type: 'product' };
-    if (params.parent_id) queryParams.parent_id = params.parent_id;
+    const queryParams: Record<string, any> = { 'type[]': 'product' };
 
     const response = await this.apiClient.makeRequest({
       method: 'GET',
@@ -54,15 +53,24 @@ export class ListProductsTool extends BaseTool<ListProductsParams> {
       params: queryParams,
     });
 
-    const products: any[] = Array.isArray((response as any).data) ? (response as any).data : [];
+    let products: any[] = Array.isArray((response as any).data) ? (response as any).data : [];
+
+    // Client-side filtering
+    if (params.parent_id) {
+      products = products.filter((p: any) => {
+        const f = p.fields || p;
+        return f.parent?.id === params.parent_id;
+      });
+    }
 
     const stripHtml = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
-    const formatted = products.map((p: any, i: number) =>
-      `${i + 1}. ${p.name || 'Untitled Product'}\n` +
-      `   ID: ${p.id}\n` +
-      (p.description ? `   Description: ${stripHtml(p.description).substring(0, 120)}\n` : '')
-    );
+    const formatted = products.map((p: any, i: number) => {
+      const f = p.fields || p;
+      return `${i + 1}. ${f.name || 'Untitled Product'}\n` +
+        `   ID: ${p.id}\n` +
+        (f.description ? `   Description: ${stripHtml(f.description).substring(0, 120)}\n` : '');
+    });
 
     const summary = products.length > 0
       ? `Found ${products.length} products:\n\n` + formatted.join('\n')

@@ -62,11 +62,7 @@ export class ListObjectivesTool extends BaseTool<ListObjectivesParams> {
   protected async executeInternal(params: ListObjectivesParams = {}): Promise<unknown> {
     this.logger.info('Listing objectives');
 
-    // Only pass filters supported by the API, not pagination params
-    const queryParams: Record<string, any> = { type: 'objective' };
-    if (params.status) queryParams.status = params.status;
-    if (params.owner_email) queryParams.owner_email = params.owner_email;
-    if (params.period) queryParams.period = params.period;
+    const queryParams: Record<string, any> = { 'type[]': 'objective' };
 
     const response = await this.apiClient.makeRequest({
       method: 'GET',
@@ -74,19 +70,35 @@ export class ListObjectivesTool extends BaseTool<ListObjectivesParams> {
       params: queryParams,
     });
 
-    const allObjectives: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allObjectives: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+
+    // Client-side filtering
+    if (params.status) {
+      allObjectives = allObjectives.filter((o: any) => {
+        const f = o.fields || o;
+        return f.status?.name?.toLowerCase() === params.status!.toLowerCase();
+      });
+    }
+    if (params.owner_email) {
+      allObjectives = allObjectives.filter((o: any) => {
+        const f = o.fields || o;
+        return f.owner?.email === params.owner_email;
+      });
+    }
+
     const limit = params.limit || 20;
     const offset = params.offset || 0;
     const objectives = allObjectives.slice(offset, offset + limit);
 
     const stripHtml = (s: string) => s.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
 
-    const formatted = objectives.map((obj: any, i: number) =>
-      `${offset + i + 1}. ${obj.name || 'Untitled Objective'}\n` +
-      `   Status: ${obj.status?.name || (typeof obj.status === 'string' ? obj.status : 'Unknown')}\n` +
-      `   Owner: ${obj.owner?.email || 'Unassigned'}\n` +
-      (obj.description ? `   Description: ${stripHtml(obj.description).substring(0, 120)}\n` : '')
-    );
+    const formatted = objectives.map((obj: any, i: number) => {
+      const f = obj.fields || obj;
+      return `${offset + i + 1}. ${f.name || 'Untitled Objective'}\n` +
+        `   Status: ${f.status?.name || (typeof f.status === 'string' ? f.status : 'Unknown')}\n` +
+        `   Owner: ${f.owner?.email || 'Unassigned'}\n` +
+        (f.description ? `   Description: ${stripHtml(f.description).substring(0, 120)}\n` : '');
+    });
 
     const summary = objectives.length > 0
       ? `Found ${allObjectives.length} objectives, showing ${objectives.length}:\n\n` + formatted.join('\n')
