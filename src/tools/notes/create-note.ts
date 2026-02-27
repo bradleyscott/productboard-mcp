@@ -72,12 +72,30 @@ export class CreateNoteTool extends BaseTool<CreateNoteParams> {
     const toHtml = (text: string) =>
       text.startsWith('<') ? text : `<p>${text}</p>`;
 
-    const fields: Record<string, unknown> = {
-      name: params.title || params.content.slice(0, 100),
+    // Build v1 /notes request body
+    const body: Record<string, unknown> = {
+      title: params.title || params.content.slice(0, 100),
       content: toHtml(params.content),
     };
 
-    const response = await this.apiClient.post('/notes', { data: { type: 'simple', fields } });
+    if (params.customer_email) {
+      body.user = { email: params.customer_email };
+    }
+    if (params.company_name) {
+      body.company = { domain: params.company_name };
+    }
+    if (params.tags && params.tags.length > 0) {
+      body.tags = params.tags;
+    }
+    if (params.source) {
+      body.source = { origin: params.source };
+    }
+
+    // The /notes endpoint is v1 — different base URL and requires X-Version header
+    const response = await this.apiClient.post('/notes', body, {
+      baseURL: 'https://api.productboard.com',
+      headers: { 'X-Version': '1' },
+    });
 
     return {
       success: true,

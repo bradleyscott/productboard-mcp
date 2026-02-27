@@ -43,6 +43,7 @@ export interface RequestConfig {
   headers?: Record<string, string>;
   timeout?: number;
   params?: QueryParams;
+  baseURL?: string;
 }
 
 export interface MakeRequestConfig {

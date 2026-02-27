@@ -6,8 +6,9 @@ import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface ListNotesParams {
   feature_id?: string;
-  customer_email?: string;
-  company_name?: string;
+  owner_email?: string;
+  company_id?: string;
+  search?: string;
   tags?: string[];
   date_from?: string;
   date_to?: string;
@@ -24,20 +25,24 @@ export class ListNotesTool extends BaseTool<ListNotesParams> {
         properties: {
           feature_id: {
             type: 'string',
-            description: 'Filter notes linked to a specific feature',
+            description: 'Filter notes linked to a specific feature (UUID)',
           },
-          customer_email: {
+          owner_email: {
             type: 'string',
-            description: 'Filter by customer email',
+            description: 'Filter by note owner email',
           },
-          company_name: {
+          company_id: {
             type: 'string',
-            description: 'Filter by company',
+            description: 'Filter by company ID (UUID)',
+          },
+          search: {
+            type: 'string',
+            description: 'Full-text search across notes',
           },
           tags: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Filter by tags',
+            description: 'Filter by tags (notes must have ALL specified tags)',
           },
           date_from: {
             type: 'string',
@@ -70,20 +75,22 @@ export class ListNotesTool extends BaseTool<ListNotesParams> {
   protected async executeInternal(params: ListNotesParams = {}): Promise<unknown> {
     this.logger.info('Listing notes');
 
-    // Only include filters supported by the Productboard API
+    // Use correct Productboard /notes API parameter names
     const queryParams: Record<string, any> = {};
 
-    if (params.feature_id) queryParams.feature_id = params.feature_id;
-    if (params.customer_email) queryParams.customer_email = params.customer_email;
-    if (params.company_name) queryParams.company_name = params.company_name;
-    if (params.tags) queryParams.tags = params.tags;
-    if (params.date_from) queryParams.date_from = params.date_from;
-    if (params.date_to) queryParams.date_to = params.date_to;
+    if (params.feature_id) queryParams.featureId = params.feature_id;
+    if (params.owner_email) queryParams.ownerEmail = params.owner_email;
+    if (params.company_id) queryParams.companyId = params.company_id;
+    if (params.search) queryParams.term = params.search;
+    if (params.tags && params.tags.length > 0) queryParams.allTags = params.tags.join(',');
+    if (params.date_from) queryParams.createdFrom = params.date_from;
+    if (params.date_to) queryParams.createdTo = params.date_to;
+    if (params.limit) queryParams.pageLimit = params.limit;
 
-    const response = await this.apiClient.makeRequest({
-      method: 'GET',
-      endpoint: '/notes',
-      params: queryParams,
+    // The /notes endpoint is v1 — different base URL and requires X-Version header
+    const response = await this.apiClient.get('/notes', queryParams, {
+      baseURL: 'https://api.productboard.com',
+      headers: { 'X-Version': '1' },
     });
 
     const allNotes = extractResponseData(response);
@@ -94,30 +101,35 @@ export class ListNotesTool extends BaseTool<ListNotesParams> {
       .replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<')
       .replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 
-    // Format response for MCP protocol
-    const formattedNotes = notes.map((note: any) => ({
-      id: note.id,
-      title: note.title || (note.content ? stripHtml(note.content).substring(0, 60) : 'Untitled Note'),
-      content: note.content ? stripHtml(note.content) : '',
-      customer: note.customer?.email || note.author?.email || 'Unknown',
-      company: note.company?.name || 'Unknown',
-      createdAt: note.created_at || note.createdAt,
-      tags: note.tags || [],
-    }));
+    // Format response — handle both top-level fields (v1 /notes) and nested fields (v2)
+    const formattedNotes = notes.map((note: any) => {
+      const f = note.fields || note;
+      const title = f.title || (f.content ? stripHtml(f.content).substring(0, 60) : 'Untitled Note');
+      const content = f.content ? stripHtml(f.content) : '';
+      const owner = f.owner?.email || f.createdBy?.email || 'Unknown';
+      const tags = typeof f.tags === 'string' ? f.tags : (Array.isArray(f.tags) ? f.tags.join(', ') : '');
+      return {
+        id: note.id,
+        title,
+        content,
+        owner,
+        state: f.state || 'unknown',
+        createdAt: f.createdAt,
+        tags,
+      };
+    });
 
-    // Create a text summary of the notes
     const summary = formattedNotes.length > 0
       ? `Found ${allNotes.length} notes total, showing ${formattedNotes.length}:\n\n` +
         formattedNotes.map((n, i) =>
           `${i + 1}. ${n.title}\n` +
-          `   Customer: ${n.customer}\n` +
-          `   Company: ${n.company}\n` +
-          `   Content: ${n.content.substring(0, 150)}${n.content.length > 150 ? '...' : ''}\n` +
-          `   Tags: ${n.tags.length > 0 ? n.tags.join(', ') : 'None'}\n`
+          `   Owner: ${n.owner}\n` +
+          `   State: ${n.state}\n` +
+          `   Content: ${n.content.substring(0, 200)}${n.content.length > 200 ? '...' : ''}\n` +
+          `   Tags: ${n.tags || 'None'}\n`
         ).join('\n')
       : 'No notes found.';
-    
-    // Return in MCP expected format
+
     return {
       content: [
         {
