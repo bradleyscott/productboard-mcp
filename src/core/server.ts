@@ -147,36 +147,44 @@ export class ProductboardMCPServer {
 
       // Skip network operations in test mode to allow unit testing without API access
       if (process.env.NODE_ENV !== 'test') {
-        logger.info('Validating authentication...');
-        const isAuthenticated = await authManager.validateCredentials();
-        if (!isAuthenticated) {
-          logger.error('Authentication validation failed');
-          throw new ServerError('Authentication validation failed');
+        // Validate auth and test connection, but don't crash the server on failure.
+        // Individual tool calls will surface auth errors to the user instead.
+        try {
+          logger.info('Validating authentication...');
+          const isAuthenticated = await authManager.validateCredentials();
+          if (!isAuthenticated) {
+            logger.warn('Authentication validation failed — tools will fail with auth errors');
+          } else {
+            logger.info('Authentication validated successfully');
+          }
+        } catch (error) {
+          logger.warn('Authentication validation failed — tools will fail with auth errors', error);
         }
-        logger.info('Authentication validated successfully');
-      }
 
-      // Test API connection (skip in test mode)
-      if (process.env.NODE_ENV !== 'test') {
-        logger.info('Testing API connection...');
-        const connectionTest = await apiClient.testConnection();
-        if (!connectionTest) {
-          logger.error('API connection test failed');
-          throw new ServerError('API connection test failed');
+        try {
+          logger.info('Testing API connection...');
+          const connectionTest = await apiClient.testConnection();
+          if (!connectionTest) {
+            logger.warn('API connection test failed — tools may not work correctly');
+          } else {
+            logger.info('API connection established');
+          }
+        } catch (error) {
+          logger.warn('API connection test failed — tools may not work correctly', error);
         }
-        logger.info('API connection established');
-      }
 
-      // Discover user permissions (skip in test mode)
-      if (process.env.NODE_ENV !== 'test') {
-        logger.info('Discovering user permissions...');
-        const userPermissions = await this.dependencies.permissionDiscovery.discoverUserPermissions();
-        this.dependencies.userPermissions = userPermissions;
-        logger.info('Permission discovery completed', {
-          accessLevel: userPermissions.accessLevel,
-          isReadOnly: userPermissions.isReadOnly,
-          permissionCount: userPermissions.permissions.size,
-        });
+        try {
+          logger.info('Discovering user permissions...');
+          const userPermissions = await this.dependencies.permissionDiscovery.discoverUserPermissions();
+          this.dependencies.userPermissions = userPermissions;
+          logger.info('Permission discovery completed', {
+            accessLevel: userPermissions.accessLevel,
+            isReadOnly: userPermissions.isReadOnly,
+            permissionCount: userPermissions.permissions.size,
+          });
+        } catch (error) {
+          logger.warn('Permission discovery failed — registering all tools without permission filtering', error);
+        }
       }
 
       // Register tools based on permissions
