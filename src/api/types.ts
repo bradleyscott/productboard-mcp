@@ -19,6 +19,14 @@ export interface PaginatedResponse<T> {
   };
 }
 
+// v2 /entities endpoint uses links.next for cursor pagination
+export interface V2PagedResponse<T> {
+  data: T[];
+  links?: {
+    next?: string;
+  };
+}
+
 export interface BatchOperation {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   endpoint: string;

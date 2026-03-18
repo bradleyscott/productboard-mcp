@@ -1,5 +1,5 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
@@ -67,15 +67,7 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
   protected async executeInternal(params: ListReleasesParams = {}): Promise<unknown> {
     this.logger.info('Listing releases');
 
-    const queryParams: Record<string, any> = { 'type[]': 'release' };
-
-    const response = await this.apiClient.makeRequest({
-      method: 'GET',
-      endpoint: '/entities',
-      params: queryParams,
-    });
-
-    let allReleases: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allReleases = await this.apiClient.getAllV2Entities<any>('/entities', buildEntityParams('release'));
 
     // Client-side filtering
     if (params.status) {
@@ -93,7 +85,7 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
 
     const formatted = releases.map((r: any, i: number) => {
       const f = r.fields || r;
-      return `${offset + i + 1}. ${f.name || 'Untitled Release'}\n` +
+      return `${offset + i + 1}. ${f.name || 'Untitled Release'} (ID: ${r.id})\n` +
         `   Status: ${f.state?.name || f.status?.name || f.status || 'Unknown'}\n` +
         (f.release_date ? `   Date: ${f.release_date}\n` : '') +
         (f.description ? `   Description: ${stripHtml(f.description).substring(0, 150)}\n` : '');

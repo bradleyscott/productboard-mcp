@@ -1,10 +1,10 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient, extractResponseData } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface ListFeaturesParams {
-  status?: 'new' | 'in_progress' | 'validation' | 'done' | 'archived';
+  status?: string;
   product_id?: string;
   component_id?: string;
   owner_email?: string;
@@ -16,22 +16,24 @@ interface ListFeaturesParams {
   order?: 'asc' | 'desc';
 }
 
+// Request timeframe explicitly — it is not in the v2 default field set
+const FEATURE_FIELDS = ['name', 'description', 'status', 'owner', 'timeframe', 'teams', 'archived'];
+
 export class ListFeaturesTool extends BaseTool<ListFeaturesParams> {
   constructor(apiClient: ProductboardAPIClient, logger: Logger) {
     super(
       'pb_feature_list',
-      'List features with optional filtering and pagination',
+      'List features with filtering and pagination. Returns IDs, status, owner, product, timeframe.',
       {
         type: 'object',
         properties: {
           status: {
             type: 'string',
-            enum: ['new', 'in_progress', 'validation', 'done', 'archived'],
-            description: 'Filter by feature status',
+            description: 'Filter by status name (case-insensitive substring match, e.g. "Backlog", "Completed", "Discovery")',
           },
           product_id: {
             type: 'string',
-            description: 'Filter by product ID',
+            description: 'Filter by parent product ID (from relationships)',
           },
           component_id: {
             type: 'string',
@@ -53,9 +55,9 @@ export class ListFeaturesTool extends BaseTool<ListFeaturesParams> {
           limit: {
             type: 'integer',
             minimum: 1,
-            maximum: 1000,
+            maximum: 5000,
             default: 20,
-            description: 'Number of results per page',
+            description: 'Number of results to return',
           },
           offset: {
             type: 'integer',
@@ -87,105 +89,104 @@ export class ListFeaturesTool extends BaseTool<ListFeaturesParams> {
     );
   }
 
+  // Extract parent product ID from relationships.data[]
+  private getParentId(entity: any): string | null {
+    const rels = entity.relationships?.data;
+    if (Array.isArray(rels)) {
+      const parent = rels.find((r: any) => r.type === 'parent');
+      if (parent) return parent.target?.id || null;
+    }
+    return null;
+  }
+
   protected async executeInternal(params: ListFeaturesParams): Promise<unknown> {
-    // v2 /entities only supports type[] as a query filter; all other
-    // filtering (search, tags, status, owner) is applied client-side.
-    const queryParams: Record<string, any> = { 'type[]': 'feature' };
+    this.logger.info('Listing features');
 
-    const response = await this.apiClient.get('/entities', queryParams);
+    const queryParams = buildEntityParams('feature', FEATURE_FIELDS);
+    let features = await this.apiClient.getAllV2Entities<any>('/entities', queryParams);
 
-    let features = extractResponseData(response);
+    // Helper to strip HTML tags
+    const stripHtml = (html: string): string =>
+      html
+        .replace(/<[^>]*>/g, '')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&')
+        .replace(/\s+/g, ' ')
+        .trim();
 
     // Client-side filtering
     if (params.search) {
       const q = params.search.toLowerCase();
-      features = features.filter((f: any) => {
-        const fields = f.fields || f;
-        const name = (fields.name || '').toLowerCase();
-        const desc = (fields.description || '').toLowerCase();
-        return name.includes(q) || desc.includes(q);
+      features = features.filter((e: any) => {
+        const f = e.fields || e;
+        return (f.name || '').toLowerCase().includes(q) ||
+               (f.description || '').toLowerCase().includes(q);
       });
     }
     if (params.status) {
-      features = features.filter((f: any) => {
-        const fields = f.fields || f;
-        const statusName = fields.status?.name?.toLowerCase();
-        return statusName === params.status!.toLowerCase();
+      const statusFilter = params.status.toLowerCase();
+      features = features.filter((e: any) => {
+        const f = e.fields || e;
+        const name = (f.status?.name || '').toLowerCase();
+        return name === statusFilter || name.includes(statusFilter);
       });
     }
     if (params.owner_email) {
-      features = features.filter((f: any) => {
-        const fields = f.fields || f;
-        return fields.owner?.email === params.owner_email;
+      features = features.filter((e: any) => {
+        const f = e.fields || e;
+        return f.owner?.email === params.owner_email;
       });
     }
     if (params.tags && params.tags.length > 0) {
       const wantedTags = params.tags.map(t => t.toLowerCase());
-      features = features.filter((f: any) => {
-        const fields = f.fields || f;
-        const entityTags: string[] = (fields.tags || []).map((t: any) =>
+      features = features.filter((e: any) => {
+        const f = e.fields || e;
+        const entityTags: string[] = (f.tags || []).map((t: any) =>
           (typeof t === 'string' ? t : t.name || '').toLowerCase()
         );
         return wantedTags.every(wt => entityTags.includes(wt));
       });
     }
     if (params.product_id) {
-      features = features.filter((f: any) => {
-        const fields = f.fields || f;
-        return fields.product?.id === params.product_id;
-      });
+      features = features.filter((e: any) =>
+        this.getParentId(e) === params.product_id
+      );
+    }
+    if (params.component_id) {
+      features = features.filter((e: any) =>
+        this.getParentId(e) === params.component_id
+      );
     }
 
+    const totalFiltered = features.length;
+
     // Apply client-side pagination
-    const requestedLimit = params.limit || 20;
-    const requestedOffset = params.offset || 0;
-    const paginatedFeatures = features.slice(requestedOffset, requestedOffset + requestedLimit);
-    
-    // Helper function to strip HTML tags
-    const stripHtml = (html: string): string => {
-      return html
-        .replace(/<[^>]*>/g, '') // Remove HTML tags
-        .replace(/&nbsp;/g, ' ') // Replace non-breaking spaces
-        .replace(/&lt;/g, '<')   // Replace HTML entities
-        .replace(/&gt;/g, '>')
-        .replace(/&amp;/g, '&')
-        .replace(/\s+/g, ' ')    // Normalize whitespace
-        .trim();
-    };
-    
-    // Format response for MCP protocol
-    const formattedFeatures = paginatedFeatures.map((feature: any) => {
-      const f = feature.fields || feature;
-      return {
-        id: feature.id,
-        name: f.name || 'Untitled Feature',
-        description: f.description ? stripHtml(f.description) : '',
-        status: f.status?.name || 'Unknown',
-        owner: f.owner?.email || 'Unassigned',
-        createdAt: f.createdAt || feature.createdAt,
-        updatedAt: f.updatedAt || feature.updatedAt,
-      };
+    const limit = params.limit || 20;
+    const offset = params.offset || 0;
+    const page = features.slice(offset, offset + limit);
+
+    // Format output
+    const formatted = page.map((entity: any, i: number) => {
+      const f = entity.fields || entity;
+      const parentId = this.getParentId(entity);
+      const teamName = f.teams?.[0]?.name || null;
+      const tf = f.timeframe;
+      const hasTimeframe = tf && tf.startDate;
+
+      return `${offset + i + 1}. ${f.name || 'Untitled Feature'} (ID: ${entity.id})\n` +
+        `   Status: ${f.status?.name || 'Unknown'}\n` +
+        `   Owner: ${f.owner?.email || 'Unassigned'}\n` +
+        (parentId ? `   Product: ${teamName || 'unknown'} (ID: ${parentId})\n` : '') +
+        (hasTimeframe ? `   Timeframe: ${tf.startDate} to ${tf.endDate}\n` : '') +
+        `   Description: ${f.description ? stripHtml(f.description).substring(0, 200) + (stripHtml(f.description).length > 200 ? '...' : '') : 'No description'}\n`;
     });
-    
-    // Create a text summary of the features
-    const summary = formattedFeatures.length > 0
-      ? `Found ${features.length} features total, showing ${formattedFeatures.length} features:\n\n` +
-        formattedFeatures.map((f, i) => 
-          `${i + 1}. ${f.name}\n` +
-          `   Status: ${f.status}\n` +
-          `   Owner: ${f.owner}\n` +
-          `   Description: ${f.description ? f.description.substring(0, 200) + (f.description.length > 200 ? '...' : '') : 'No description'}\n`
-        ).join('\n')
+
+    const summary = formatted.length > 0
+      ? `Found ${totalFiltered} features, showing ${formatted.length} (offset ${offset}):\n\n` + formatted.join('\n')
       : 'No features found.';
-    
-    // Return in MCP expected format
-    return {
-      content: [
-        {
-          type: 'text',
-          text: summary
-        }
-      ]
-    };
+
+    return { content: [{ type: 'text', text: summary }] };
   }
 }

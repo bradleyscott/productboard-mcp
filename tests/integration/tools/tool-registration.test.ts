@@ -135,7 +135,7 @@ describe('Tool Registration Integration', () => {
       expect(descriptors).toContainEqual(
         expect.objectContaining({
           name: 'pb_feature_get',
-          description: 'Get detailed information about a specific feature',
+          description: 'Get detailed information about a specific feature including relationships and custom fields',
         })
       );
       expect(descriptors).toContainEqual(

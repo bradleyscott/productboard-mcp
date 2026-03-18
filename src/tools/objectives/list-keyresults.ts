@@ -1,5 +1,5 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
@@ -55,15 +55,7 @@ export class ListKeyResultsTool extends BaseTool<ListKeyResultsParams> {
   protected async executeInternal(params: ListKeyResultsParams = {}): Promise<unknown> {
     this.logger.info('Listing key results');
 
-    const queryParams: Record<string, any> = { 'type[]': 'keyResult' };
-
-    const response = await this.apiClient.makeRequest({
-      method: 'GET',
-      endpoint: '/entities',
-      params: queryParams,
-    });
-
-    let allKeyResults: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allKeyResults = await this.apiClient.getAllV2Entities<any>('/entities', buildEntityParams('keyResult'));
 
     // Client-side filtering
     if (params.objective_id) {
@@ -78,7 +70,7 @@ export class ListKeyResultsTool extends BaseTool<ListKeyResultsParams> {
 
     const formatted = keyResults.map((kr: any, i: number) => {
       const f = kr.fields || kr;
-      return `${offset + i + 1}. ${f.name || 'Untitled Key Result'}\n` +
+      return `${offset + i + 1}. ${f.name || 'Untitled Key Result'} (ID: ${kr.id})\n` +
         `   Type: ${f.metric_type || kr.type || 'Unknown'}\n` +
         (f.current_value !== undefined ? `   Current: ${f.current_value}\n` : '') +
         (f.target_value !== undefined ? `   Target: ${f.target_value}\n` : '') +

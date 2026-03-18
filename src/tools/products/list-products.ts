@@ -1,5 +1,5 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 interface ListProductsParams {
@@ -45,15 +45,7 @@ export class ListProductsTool extends BaseTool<ListProductsParams> {
   protected async executeInternal(params: ListProductsParams): Promise<unknown> {
     this.logger.info('Listing products');
 
-    const queryParams: Record<string, any> = { 'type[]': 'product' };
-
-    const response = await this.apiClient.makeRequest({
-      method: 'GET',
-      endpoint: '/entities',
-      params: queryParams,
-    });
-
-    let products: any[] = Array.isArray((response as any).data) ? (response as any).data : [];
+    let products = await this.apiClient.getAllV2Entities<any>('/entities', buildEntityParams('product'));
 
     // Client-side filtering
     if (params.parent_id) {
@@ -67,8 +59,7 @@ export class ListProductsTool extends BaseTool<ListProductsParams> {
 
     const formatted = products.map((p: any, i: number) => {
       const f = p.fields || p;
-      return `${i + 1}. ${f.name || 'Untitled Product'}\n` +
-        `   ID: ${p.id}\n` +
+      return `${i + 1}. ${f.name || 'Untitled Product'} (ID: ${p.id})\n` +
         (f.description ? `   Description: ${stripHtml(f.description).substring(0, 120)}\n` : '');
     });
 

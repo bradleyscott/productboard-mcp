@@ -3,6 +3,7 @@ import {
   APIClientConfig,
   QueryParams,
   PaginatedResponse,
+  V2PagedResponse,
   BatchOperation,
   BatchResult,
   RequestConfig,
@@ -22,6 +23,21 @@ import { AuthenticationManager } from '@auth/index.js';
 import { Logger } from '@utils/logger.js';
 import { RetryHandler } from '@utils/retry.js';
 import { RateLimiter } from '@middleware/rateLimiter.js';
+
+/**
+ * Build query params for v2 /entities endpoint.
+ * Uses indexed bracket format (fields[0], fields[1]) since JS objects
+ * can't have duplicate keys and axios serializes these correctly.
+ */
+export function buildEntityParams(type: string, fields?: string[]): Record<string, string> {
+  const params: Record<string, string> = { 'type[]': type };
+  if (fields) {
+    fields.forEach((f, i) => {
+      params[`fields[${i}]`] = f;
+    });
+  }
+  return params;
+}
 
 export function extractResponseData<T = unknown>(response: unknown): T[] {
   if (response && typeof response === 'object' && 'data' in response) {
@@ -204,6 +220,44 @@ export class ProductboardAPIClient {
         const currentOffset = typeof pagination.offset === 'number' ? pagination.offset : 0;
         paginatedParams.offset = currentOffset + limit;
       }
+    }
+
+    return allData;
+  }
+
+  /**
+   * Fetch all pages from the v2 /entities endpoint using links.next cursor pagination.
+   * Use this for any v2 entity listing (features, products, releases, objectives, etc.).
+   */
+  async getAllV2Entities<T = unknown>(
+    endpoint: string,
+    params?: QueryParams,
+    config?: RequestConfig,
+  ): Promise<T[]> {
+    const allData: T[] = [];
+
+    // First page
+    const response = await this.get<V2PagedResponse<T>>(endpoint, params, config);
+    if (Array.isArray(response.data)) {
+      allData.push(...response.data);
+    }
+
+    // Follow cursor pagination via links.next
+    let nextUrl: string | null = response.links?.next || null;
+    while (nextUrl) {
+      let path: string;
+      try {
+        const parsed = new URL(nextUrl);
+        path = parsed.pathname.replace(/^\/v2/, '') + parsed.search;
+      } catch {
+        break;
+      }
+
+      const pageResponse = await this.get<V2PagedResponse<T>>(path, undefined, config);
+      if (Array.isArray(pageResponse.data)) {
+        allData.push(...pageResponse.data);
+      }
+      nextUrl = pageResponse.links?.next || null;
     }
 
     return allData;

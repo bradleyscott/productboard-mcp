@@ -1,5 +1,5 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
@@ -62,15 +62,7 @@ export class ListObjectivesTool extends BaseTool<ListObjectivesParams> {
   protected async executeInternal(params: ListObjectivesParams = {}): Promise<unknown> {
     this.logger.info('Listing objectives');
 
-    const queryParams: Record<string, any> = { 'type[]': 'objective' };
-
-    const response = await this.apiClient.makeRequest({
-      method: 'GET',
-      endpoint: '/entities',
-      params: queryParams,
-    });
-
-    let allObjectives: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let allObjectives = await this.apiClient.getAllV2Entities<any>('/entities', buildEntityParams('objective'));
 
     // Client-side filtering
     if (params.status) {
@@ -94,7 +86,7 @@ export class ListObjectivesTool extends BaseTool<ListObjectivesParams> {
 
     const formatted = objectives.map((obj: any, i: number) => {
       const f = obj.fields || obj;
-      return `${offset + i + 1}. ${f.name || 'Untitled Objective'}\n` +
+      return `${offset + i + 1}. ${f.name || 'Untitled Objective'} (ID: ${obj.id})\n` +
         `   Status: ${f.status?.name || (typeof f.status === 'string' ? f.status : 'Unknown')}\n` +
         `   Owner: ${f.owner?.email || 'Unassigned'}\n` +
         (f.description ? `   Description: ${stripHtml(f.description).substring(0, 120)}\n` : '');

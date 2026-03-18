@@ -1,5 +1,5 @@
 import { BaseTool } from '../base.js';
-import { ProductboardAPIClient } from '@api/client.js';
+import { ProductboardAPIClient, buildEntityParams } from '@api/client.js';
 import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 interface ProductHierarchyParams {
@@ -30,7 +30,7 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
           include_features: {
             type: 'boolean',
             default: false,
-            description: 'Include features at each level',
+            description: 'Include features under each product (fetches all features with pagination)',
           },
         },
       },
@@ -47,11 +47,9 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
   protected async executeInternal(params: ProductHierarchyParams): Promise<unknown> {
     this.logger.info('Getting product hierarchy');
 
-    const queryParams: Record<string, any> = { 'type[]': 'product' };
-
-    const response = await this.apiClient.get('/entities', queryParams);
-
-    let products: any[] = Array.isArray((response as any)?.data) ? (response as any).data : [];
+    let products = await this.apiClient.getAllV2Entities<any>(
+      '/entities', buildEntityParams('product', ['name'])
+    );
 
     // Client-side filtering by parent
     if (params.product_id) {
@@ -61,15 +59,53 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
       });
     }
 
+    // Fetch features and group by parent product
+    const featuresByProduct: Map<string, any[]> = new Map();
+    if (params.include_features) {
+      const allFeatures = await this.apiClient.getAllV2Entities<any>(
+        '/entities', buildEntityParams('feature', ['name', 'status', 'timeframe'])
+      );
+      for (const feat of allFeatures) {
+        const rels = feat.relationships?.data;
+        if (!Array.isArray(rels)) continue;
+        const parent = rels.find((r: any) => r.type === 'parent');
+        const productId = parent?.target?.id;
+        if (productId) {
+          if (!featuresByProduct.has(productId)) {
+            featuresByProduct.set(productId, []);
+          }
+          featuresByProduct.get(productId)!.push(feat);
+        }
+      }
+    }
+
     const formatTree = (items: any[], indent = 0): string =>
       items.map(p => {
         const f = p.fields || p;
-        return `${'  '.repeat(indent)}• ${f.name || 'Untitled'} (ID: ${p.id})\n` +
-          (p.children?.length ? formatTree(p.children, indent + 1) : '');
+        let line = `${'  '.repeat(indent)}• ${f.name || 'Untitled'} (ID: ${p.id})\n`;
+        const productFeatures = featuresByProduct.get(p.id);
+        if (productFeatures?.length) {
+          line += `${'  '.repeat(indent + 1)}${productFeatures.length} features:\n`;
+          line += productFeatures.map((feat: any) => {
+            const ff = feat.fields || {};
+            const tf = ff.timeframe;
+            const tfStr = tf?.startDate ? ` [${tf.startDate} to ${tf.endDate}]` : '';
+            return `${'  '.repeat(indent + 2)}⤷ ${ff.name || 'Untitled Feature'} (ID: ${feat.id})${tfStr}\n`;
+          }).join('');
+        }
+        if (p.children?.length) {
+          line += formatTree(p.children, indent + 1);
+        }
+        return line;
       }).join('');
 
+    let totalFeatures = 0;
+    for (const feats of featuresByProduct.values()) totalFeatures += feats.length;
+
     const summary = products.length > 0
-      ? `Product hierarchy (${products.length} products):\n\n` + formatTree(products)
+      ? `Product hierarchy (${products.length} products` +
+        (params.include_features ? `, ${totalFeatures} features mapped` : '') +
+        `):\n\n` + formatTree(products)
       : 'No products found.';
 
     return { content: [{ type: 'text', text: summary }] };

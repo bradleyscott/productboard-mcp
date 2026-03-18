@@ -5,14 +5,14 @@ import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface GetFeatureParams {
   id: string;
-  include?: Array<'notes' | 'objectives' | 'releases' | 'custom_fields'>;
+  fields?: string[];
 }
 
 export class GetFeatureTool extends BaseTool<GetFeatureParams> {
   constructor(apiClient: ProductboardAPIClient, logger: Logger) {
     super(
       'pb_feature_get',
-      'Get detailed information about a specific feature',
+      'Get detailed information about a specific feature including relationships and custom fields',
       {
         type: 'object',
         required: ['id'],
@@ -21,13 +21,10 @@ export class GetFeatureTool extends BaseTool<GetFeatureParams> {
             type: 'string',
             description: 'Feature ID',
           },
-          include: {
+          fields: {
             type: 'array',
-            items: {
-              type: 'string',
-              enum: ['notes', 'objectives', 'releases', 'custom_fields'],
-            },
-            description: 'Additional data to include',
+            items: { type: 'string' },
+            description: 'Specific fields to request (e.g. ["timeframe", "name", "status"]). If omitted, returns all default fields. Use this to request non-default fields like "timeframe".',
           },
         },
       },
@@ -44,9 +41,13 @@ export class GetFeatureTool extends BaseTool<GetFeatureParams> {
   protected async executeInternal(params: GetFeatureParams): Promise<unknown> {
     this.logger.info('Getting feature details', { featureId: params.id });
 
+    // Only send fields[] when explicitly provided — otherwise the API returns
+    // its full default field set (including custom fields).
     const queryParams: Record<string, any> = {};
-    if (params.include && params.include.length > 0) {
-      queryParams.include = params.include.join(',');
+    if (params.fields && params.fields.length > 0) {
+      params.fields.forEach((f, i) => {
+        queryParams[`fields[${i}]`] = f;
+      });
     }
 
     const response = await this.apiClient.get(`/entities/${params.id}`, queryParams);
