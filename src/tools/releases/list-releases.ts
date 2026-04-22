@@ -5,7 +5,7 @@ import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface ListReleasesParams {
   release_group_id?: string;
-  status?: 'planned' | 'in_progress' | 'released';
+  status?: string;
   date_from?: string;
   date_to?: string;
   limit?: number;
@@ -26,8 +26,7 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
           },
           status: {
             type: 'string',
-            enum: ['planned', 'in_progress', 'released'],
-            description: 'Filter by release status',
+            description: 'Filter by release status (workspace-specific values, e.g. "Planned", "Released")',
           },
           date_from: {
             type: 'string',
@@ -70,11 +69,33 @@ export class ListReleasesTool extends BaseTool<ListReleasesParams> {
     let allReleases = await this.apiClient.getAllV2Entities<any>('/entities', buildEntityParams('release'));
 
     // Client-side filtering
+    if (params.release_group_id) {
+      allReleases = allReleases.filter((r: any) => {
+        const rels: any[] = r.relationships?.data ?? [];
+        return rels.some((rel: any) =>
+          (rel.type === 'parent' || rel.type === 'release_group') && rel.target?.id === params.release_group_id
+        );
+      });
+    }
     if (params.status) {
       allReleases = allReleases.filter((r: any) => {
         const f = r.fields || r;
         const statusName = f.state?.name || f.status?.name || f.status;
         return typeof statusName === 'string' && statusName.toLowerCase() === params.status!.toLowerCase();
+      });
+    }
+    if (params.date_from) {
+      allReleases = allReleases.filter((r: any) => {
+        const f = r.fields || r;
+        const date = f.release_date || f.date;
+        return date && date >= params.date_from!;
+      });
+    }
+    if (params.date_to) {
+      allReleases = allReleases.filter((r: any) => {
+        const f = r.fields || r;
+        const date = f.release_date || f.date;
+        return date && date <= params.date_to!;
       });
     }
     const limit = params.limit || 20;

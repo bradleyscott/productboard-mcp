@@ -5,7 +5,7 @@ import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface ReleaseStatusUpdateParams {
   id: string;
-  status: 'planned' | 'in_progress' | 'released';
+  status: string;
   release_notes?: string;
   actual_date?: string;
 }
@@ -25,8 +25,7 @@ export class ReleaseStatusUpdateTool extends BaseTool<ReleaseStatusUpdateParams>
           },
           status: {
             type: 'string',
-            enum: ['planned', 'in_progress', 'released'],
-            description: 'New release status',
+            description: 'New release status (workspace-specific values, e.g. "Planned", "Released")',
           },
           release_notes: {
             type: 'string',
@@ -55,22 +54,14 @@ export class ReleaseStatusUpdateTool extends BaseTool<ReleaseStatusUpdateParams>
       status: params.status
     });
 
-    // Validate release notes for released status
-    if (params.status === 'released' && !params.release_notes) {
-      return {
-        success: false,
-        error: 'Release notes are required when status is "released"',
-      };
-    }
+    const fields: Record<string, unknown> = {
+      state: { name: params.status },
+    };
+    if (params.release_notes) fields.release_notes = params.release_notes;
+    if (params.actual_date) fields.release_date = params.actual_date;
 
     const response = await this.apiClient.patch(`/entities/${params.id}`, {
-      data: {
-        fields: {
-          status: params.status,
-          release_notes: params.release_notes,
-          actual_date: params.actual_date,
-        },
-      },
+      data: { fields },
     });
 
     return {

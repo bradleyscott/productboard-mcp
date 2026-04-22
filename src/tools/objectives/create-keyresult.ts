@@ -64,7 +64,9 @@ export class CreateKeyResultTool extends BaseTool<CreateKeyResultParams> {
       objective_id: params.objective_id
     });
 
-    const response = await this.apiClient.post('/entities', { data: { type: 'keyResult', fields: params } });
+    const { objective_id, ...fields } = params;
+
+    const response = await this.apiClient.post(`/objectives/${objective_id}/key-results`, fields);
 
     return {
       success: true,
