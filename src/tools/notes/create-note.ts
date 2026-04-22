@@ -4,13 +4,17 @@ import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface CreateNoteParams {
-  content: string;
-  title?: string;
+  name: string;
+  content?: string;
   customer_email?: string;
-  company_name?: string;
-  source?: 'email' | 'call' | 'meeting' | 'survey' | 'support' | 'social';
+  company_id?: string;
+  source_system?: string;
+  source_record_id?: string;
+  source_url?: string;
   tags?: string[];
   feature_ids?: string[];
+  note_type?: 'textNote' | 'conversationNote';
+  owner_email?: string;
 }
 
 export class CreateNoteTool extends BaseTool<CreateNoteParams> {
@@ -20,29 +24,36 @@ export class CreateNoteTool extends BaseTool<CreateNoteParams> {
       'Create a customer feedback note',
       {
         type: 'object',
-        required: ['content'],
+        required: ['name'],
         properties: {
+          name: {
+            type: 'string',
+            description: 'Note title / name (required)',
+          },
           content: {
             type: 'string',
-            description: 'Note content (customer feedback)',
-          },
-          title: {
-            type: 'string',
-            description: 'Note title/summary',
+            description: 'Note content (plain text or HTML)',
           },
           customer_email: {
             type: 'string',
             format: 'email',
-            description: 'Customer email address',
+            description: 'Customer email address (links a user to the note)',
           },
-          company_name: {
+          company_id: {
             type: 'string',
-            description: 'Customer company name',
+            description: 'Company UUID to link to the note (use instead of customer_email when the customer is a company)',
           },
-          source: {
+          source_system: {
             type: 'string',
-            enum: ['email', 'call', 'meeting', 'survey', 'support', 'social'],
-            description: 'Feedback source',
+            description: 'External source system name (e.g. "zendesk", "intercom", "salesforce")',
+          },
+          source_record_id: {
+            type: 'string',
+            description: 'Record identifier in the external source system',
+          },
+          source_url: {
+            type: 'string',
+            description: 'URL to the record in the external source system',
           },
           tags: {
             type: 'array',
@@ -52,7 +63,17 @@ export class CreateNoteTool extends BaseTool<CreateNoteParams> {
           feature_ids: {
             type: 'array',
             items: { type: 'string' },
-            description: 'Feature IDs to link this note to',
+            description: 'Feature UUIDs to link this note to',
+          },
+          note_type: {
+            type: 'string',
+            enum: ['textNote', 'conversationNote'],
+            description: 'Note type (default: textNote)',
+          },
+          owner_email: {
+            type: 'string',
+            format: 'email',
+            description: 'Email of the Productboard member who owns this note',
           },
         },
       },
@@ -67,35 +88,83 @@ export class CreateNoteTool extends BaseTool<CreateNoteParams> {
   }
 
   protected async executeInternal(params: CreateNoteParams): Promise<unknown> {
-    this.logger.info('Creating note');
+    this.logger.info('Creating note (v2)');
 
     const toHtml = (text: string) =>
       text.startsWith('<') ? text : `<p>${text}</p>`;
 
-    // Build v1 /notes request body
-    const body: Record<string, unknown> = {
-      title: params.title || params.content.slice(0, 100),
-      content: toHtml(params.content),
+    // Build fields object
+    const fields: Record<string, unknown> = {
+      name: params.name,
     };
 
-    if (params.customer_email) {
-      body.user = { email: params.customer_email };
-    }
-    if (params.company_name) {
-      body.company = { domain: params.company_name };
-    }
-    if (params.tags && params.tags.length > 0) {
-      body.tags = params.tags;
-    }
-    if (params.source) {
-      body.source = { origin: params.source };
+    if (params.content) {
+      fields.content = toHtml(params.content);
     }
 
-    // The /notes endpoint is v1 — different base URL and requires X-Version header
-    const response = await this.apiClient.post('/notes', body, {
-      baseURL: 'https://api.productboard.com',
-      headers: { 'X-Version': '1' },
-    });
+    if (params.owner_email) {
+      fields.owner = { email: params.owner_email };
+    }
+
+    if (params.tags && params.tags.length > 0) {
+      fields.tags = params.tags.map((t) => ({ name: t }));
+    }
+
+    // Build relationships array
+    const relationships: Array<Record<string, unknown>> = [];
+
+    if (params.customer_email) {
+      relationships.push({
+        type: 'customer',
+        target: { type: 'user', email: params.customer_email },
+      });
+    }
+
+    if (params.company_id) {
+      relationships.push({
+        type: 'customer',
+        target: { type: 'company', id: params.company_id },
+      });
+    }
+
+    if (params.feature_ids && params.feature_ids.length > 0) {
+      for (const featureId of params.feature_ids) {
+        relationships.push({
+          type: 'link',
+          target: { type: 'link', id: featureId },
+        });
+      }
+    }
+
+    // Build metadata
+    const metadata: Record<string, unknown> = {};
+    if (params.source_system || params.source_record_id || params.source_url) {
+      const source: Record<string, string> = {};
+      if (params.source_system) source.system = params.source_system;
+      if (params.source_record_id) source.recordId = params.source_record_id;
+      if (params.source_url) source.url = params.source_url;
+      metadata.source = source;
+    }
+
+    // Assemble request body
+    const noteData: Record<string, unknown> = {
+      type: params.note_type ?? 'textNote',
+      fields,
+    };
+
+    if (relationships.length > 0) {
+      noteData.relationships = relationships;
+    }
+
+    if (Object.keys(metadata).length > 0) {
+      noteData.metadata = metadata;
+    }
+
+    const response = await this.apiClient.post(
+      '/notes',
+      { data: noteData },
+      { baseURL: 'https://api.productboard.com/v2' }
+    );
 
     return {
       success: true,
