@@ -7,7 +7,7 @@ interface UpdateObjectiveParams {
   id: string;
   name?: string;
   description?: string;
-  status?: 'active' | 'completed' | 'cancelled';
+  status?: string;
   owner_email?: string;
   due_date?: string;
   period?: 'quarter' | 'year';
@@ -36,8 +36,7 @@ export class UpdateObjectiveTool extends BaseTool<UpdateObjectiveParams> {
           },
           status: {
             type: 'string',
-            enum: ['active', 'completed', 'cancelled'],
-            description: 'Objective status',
+            description: 'Objective status (e.g. "Upcoming", "In Progress", "Completed" — values are workspace-specific)',
           },
           owner_email: {
             type: 'string',
@@ -69,16 +68,19 @@ export class UpdateObjectiveTool extends BaseTool<UpdateObjectiveParams> {
   protected async executeInternal(params: UpdateObjectiveParams): Promise<unknown> {
     this.logger.info('Updating objective', { id: params.id });
 
-    const { id, ...updateData } = params;
+    const { id, owner_email, ...rest } = params;
 
-    if (Object.keys(updateData).length === 0) {
+    if (Object.keys(rest).length === 0 && !owner_email) {
       return {
         success: false,
         error: 'No update fields provided',
       };
     }
 
-    const response = await this.apiClient.patch(`/entities/${id}`, { data: { fields: updateData } });
+    const fields: Record<string, unknown> = { ...rest };
+    if (owner_email) fields.owner = { email: owner_email };
+
+    const response = await this.apiClient.patch(`/entities/${id}`, { data: { fields } });
 
     return {
       success: true,

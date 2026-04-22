@@ -24,9 +24,7 @@ export class CreateFeatureTool extends BaseTool<FeaturePayload> {
           },
           status: {
             type: 'string',
-            enum: ['new', 'in_progress', 'validation', 'done', 'archived'],
-            default: 'new',
-            description: 'Feature status',
+            description: 'Feature status name as it appears in your Productboard workspace (e.g. "Backlog", "In Progress", "Completed"). Workspace statuses are custom and vary between accounts.',
           },
           product_id: {
             type: 'string',
@@ -68,10 +66,8 @@ export class CreateFeatureTool extends BaseTool<FeaturePayload> {
 
     const toHtml = (text: string) => text.startsWith('<') ? text : `<p>${text}</p>`;
 
-    const fields: Record<string, unknown> = {
-      ...rest,
-      status: params.status || 'new',
-    };
+    const fields: Record<string, unknown> = { ...rest };
+    if (params.status) fields.status = { name: params.status };
     if (fields.description) fields.description = toHtml(fields.description as string);
     if (owner_email) fields.owner = { email: owner_email };
 

@@ -50,9 +50,17 @@ export class CreateProductTool extends BaseTool<CreateProductParams> {
   protected async executeInternal(params: CreateProductParams): Promise<unknown> {
     this.logger.info('Creating product', { name: params.name });
 
-    const fields = { ...params } as Record<string, unknown>;
+    const { parent_id, owner_email, ...rest } = params;
+    const fields: Record<string, unknown> = { ...rest };
     if (fields.description) fields.description = (fields.description as string).startsWith('<') ? fields.description : `<p>${fields.description}</p>`;
-    const response = await this.apiClient.post('/entities', { data: { type: 'product', fields } });
+    if (owner_email) fields.owner = { email: owner_email };
+
+    const requestData: Record<string, unknown> = { type: 'product', fields };
+    if (parent_id) {
+      requestData.relationships = [{ type: 'parent', target: { id: parent_id } }];
+    }
+
+    const response = await this.apiClient.post('/entities', { data: requestData });
 
     return {
       success: true,

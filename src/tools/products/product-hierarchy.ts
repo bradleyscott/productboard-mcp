@@ -47,15 +47,36 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
   protected async executeInternal(params: ProductHierarchyParams): Promise<unknown> {
     this.logger.info('Getting product hierarchy');
 
-    let products = await this.apiClient.getAllV2Entities<any>(
+    const maxDepth = params.depth ?? 3;
+
+    const allProducts = await this.apiClient.getAllV2Entities<any>(
       '/entities', buildEntityParams('product', ['name'])
     );
 
-    // Client-side filtering by parent
+    // Build parent → children map from relationships.data[]
+    const childrenMap: Map<string | null, any[]> = new Map();
+    for (const product of allProducts) {
+      const rels: any[] = product.relationships?.data ?? [];
+      const parentRel = rels.find((r: any) => r.type === 'parent');
+      const parentId: string | null = parentRel?.target?.id ?? null;
+      if (!childrenMap.has(parentId)) childrenMap.set(parentId, []);
+      childrenMap.get(parentId)!.push(product);
+    }
+
+    // Determine root nodes
+    let roots: any[];
     if (params.product_id) {
-      products = products.filter((p: any) => {
-        const f = p.fields || p;
-        return f.parent?.id === params.product_id;
+      // Roots are direct children of the specified product
+      roots = childrenMap.get(params.product_id) ?? [];
+    } else {
+      // Top-level products have no parent (parentId === null) or a parent
+      // not present in the fetched set (treat as root)
+      const allIds = new Set(allProducts.map((p: any) => p.id));
+      roots = allProducts.filter((p: any) => {
+        const rels: any[] = p.relationships?.data ?? [];
+        const parentRel = rels.find((r: any) => r.type === 'parent');
+        const parentId: string | null = parentRel?.target?.id ?? null;
+        return parentId === null || !allIds.has(parentId);
       });
     }
 
@@ -93,8 +114,11 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
             return `${'  '.repeat(indent + 2)}⤷ ${ff.name || 'Untitled Feature'} (ID: ${feat.id})${tfStr}\n`;
           }).join('');
         }
-        if (p.children?.length) {
-          line += formatTree(p.children, indent + 1);
+        if (indent + 1 < maxDepth) {
+          const children = childrenMap.get(p.id) ?? [];
+          if (children.length > 0) {
+            line += formatTree(children, indent + 1);
+          }
         }
         return line;
       }).join('');
@@ -102,10 +126,10 @@ export class ProductHierarchyTool extends BaseTool<ProductHierarchyParams> {
     let totalFeatures = 0;
     for (const feats of featuresByProduct.values()) totalFeatures += feats.length;
 
-    const summary = products.length > 0
-      ? `Product hierarchy (${products.length} products` +
+    const summary = allProducts.length > 0
+      ? `Product hierarchy (${allProducts.length} products` +
         (params.include_features ? `, ${totalFeatures} features mapped` : '') +
-        `):\n\n` + formatTree(products)
+        `):\n\n` + formatTree(roots)
       : 'No products found.';
 
     return { content: [{ type: 'text', text: summary }] };

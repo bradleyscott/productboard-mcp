@@ -6,9 +6,9 @@ import { Permission, AccessLevel } from '@auth/permissions.js';
 interface UpdateReleaseParams {
   id: string;
   name?: string;
-  date?: string;
+  release_date?: string;
   description?: string;
-  status?: 'planned' | 'in_progress' | 'released';
+  status?: string;
   release_group_id?: string;
 }
 
@@ -29,10 +29,10 @@ export class UpdateReleaseTool extends BaseTool<UpdateReleaseParams> {
             type: 'string',
             description: 'Release name/version',
           },
-          date: {
+          release_date: {
             type: 'string',
             format: 'date',
-            description: 'Release date',
+            description: 'Release date (YYYY-MM-DD)',
           },
           description: {
             type: 'string',
@@ -40,8 +40,7 @@ export class UpdateReleaseTool extends BaseTool<UpdateReleaseParams> {
           },
           status: {
             type: 'string',
-            enum: ['planned', 'in_progress', 'released'],
-            description: 'Release status',
+            description: 'Release status (workspace-specific values, e.g. "Planned", "Released")',
           },
           release_group_id: {
             type: 'string',
@@ -62,16 +61,25 @@ export class UpdateReleaseTool extends BaseTool<UpdateReleaseParams> {
   protected async executeInternal(params: UpdateReleaseParams): Promise<unknown> {
     this.logger.info('Updating release', { id: params.id });
 
-    const { id, ...updateData } = params;
+    const { id, release_group_id, description, status, ...rest } = params;
 
-    if (Object.keys(updateData).length === 0) {
+    if (Object.keys(rest).length === 0 && !release_group_id && !description && !status) {
       return {
         success: false,
         error: 'No update fields provided',
       };
     }
 
-    const response = await this.apiClient.patch(`/entities/${id}`, { data: { fields: updateData } });
+    const fields: Record<string, unknown> = { ...rest };
+    if (description) fields.description = description.startsWith('<') ? description : `<p>${description}</p>`;
+    if (status) fields.state = { name: status };
+
+    const requestData: Record<string, unknown> = { fields };
+    if (release_group_id) {
+      requestData.relationships = [{ type: 'parent', target: { id: release_group_id } }];
+    }
+
+    const response = await this.apiClient.patch(`/entities/${id}`, { data: requestData });
 
     return {
       success: true,

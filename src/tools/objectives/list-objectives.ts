@@ -4,7 +4,7 @@ import { Logger } from '@utils/logger.js';
 import { Permission, AccessLevel } from '@auth/permissions.js';
 
 interface ListObjectivesParams {
-  status?: 'active' | 'completed' | 'cancelled';
+  status?: string;
   owner_email?: string;
   period?: 'quarter' | 'year';
   limit?: number;
@@ -21,8 +21,7 @@ export class ListObjectivesTool extends BaseTool<ListObjectivesParams> {
         properties: {
           status: {
             type: 'string',
-            enum: ['active', 'completed', 'cancelled'],
-            description: 'Filter by objective status',
+            description: 'Filter by objective status (e.g. "Upcoming", "In Progress", "Completed" — values are workspace-specific)',
           },
           owner_email: {
             type: 'string',

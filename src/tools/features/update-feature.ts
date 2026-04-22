@@ -7,7 +7,7 @@ interface UpdateFeatureParams {
   id: string;
   name?: string;
   description?: string;
-  status?: 'new' | 'in_progress' | 'validation' | 'done' | 'archived';
+  status?: string;
   owner_email?: string;
   priority?: 'critical' | 'high' | 'medium' | 'low';
   tags?: string[];
@@ -37,8 +37,7 @@ export class UpdateFeatureTool extends BaseTool<UpdateFeatureParams> {
           },
           status: {
             type: 'string',
-            enum: ['new', 'in_progress', 'validation', 'done', 'archived'],
-            description: 'New feature status',
+            description: 'New feature status name as it appears in your Productboard workspace (e.g. "Backlog", "In Progress", "Completed").',
           },
           owner_email: {
             type: 'string',
