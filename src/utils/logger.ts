@@ -17,9 +17,10 @@ export class Logger {
         transport: {
           target: 'pino-pretty',
           options: {
-            colorize: true,
+            colorize: false,
             translateTime: 'HH:MM:ss',
             ignore: 'pid,hostname',
+            destination: 2, // fd 2 = stderr; pino-pretty ignores the outer destination arg
           },
         },
       }, process.stderr);

@@ -81,8 +81,8 @@ export class ConfigManager {
       rateLimit: { global: 100, windowMs: 60000 },
       cache: { enabled: false, ttl: 300, maxSize: 100 },
       logLevel: 'info',
-      logPretty: true,
-      nodeEnv: 'development',
+      logPretty: false,
+      nodeEnv: 'production',
     };
 
     return {

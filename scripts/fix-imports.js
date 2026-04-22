@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { readFileSync, writeFileSync } from 'fs';
-import { join, dirname, relative } from 'path';
+import { join, dirname, sep, posix } from 'path';
 import { fileURLToPath } from 'url';
 import { glob } from 'glob';
 
@@ -22,9 +22,9 @@ const aliasToDir = {
 };
 
 function getRelativePath(fromFile, toDir) {
-  const fromDir = dirname(fromFile);
-  const toPath = join(distDir, toDir);
-  const relativePath = relative(fromDir, toPath);
+  const fromDir = dirname(fromFile).split(sep).join('/');
+  const toPath = join(distDir, toDir).split(sep).join('/');
+  const relativePath = posix.relative(fromDir, toPath);
   return relativePath.startsWith('.') ? relativePath : `./${relativePath}`;
 }
 
@@ -43,8 +43,6 @@ async function fixImports() {
       // Replace each alias
       for (const [alias, targetDir] of Object.entries(aliasToDir)) {
         const relativePath = getRelativePath(filePath, targetDir);
-
-
 
         // Handle static imports (from statements)
         const fromRegex = new RegExp(`from ['"]${alias}([^'"]*?)['"]`, 'g');
@@ -71,6 +69,14 @@ async function fixImports() {
       }
     }
     
+    // Inject shebang into dist/index.js for NPX compatibility
+    const entryPoint = join(distDir, 'index.js');
+    const entryContent = readFileSync(entryPoint, 'utf8');
+    if (!entryContent.startsWith('#!/usr/bin/env node')) {
+      writeFileSync(entryPoint, `#!/usr/bin/env node\n\n${entryContent}`, 'utf8');
+      console.log('Injected shebang into dist/index.js');
+    }
+
     console.log('Import fixing completed!');
   } catch (error) {
     console.error('Error fixing imports:', error);
